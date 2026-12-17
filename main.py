@@ -329,7 +329,7 @@ def _open_sheet_and_map():
                     col_map["citizen_id"] = c_idx
                 elif col_title in ("dis id", "copy user id", "user id", "discord id"):
                     col_map["user_id"] = c_idx
-                elif col_title in ("discord user name", "discord username"):
+                elif col_title in ("discord user name", "discord username", "discord name"):
                     col_map["discord_username"] = c_idx
             break
 
@@ -467,7 +467,7 @@ def _promote_transfer_member_sync(target_rank_name: str, user_id: int, discord_u
         old_sheet_row = old_row_idx + 1
         batch_updates.append({
             "range": f"{_to_col_letter(col_map['character_name'])}{old_sheet_row}",
-            "values": [["-"]],
+            "values": [[""]],
         })
         batch_updates.append({
             "range": f"{_to_col_letter(col_map['citizen_id'])}{old_sheet_row}",
@@ -524,7 +524,7 @@ def _fire_member_from_sheet_sync(user_id: int, fallback_char_name: str = ""):
         batch_updates = [
             {
                 "range": f"{_to_col_letter(col_map['character_name'])}{sheet_row_num}",
-                "values": [["-"]],
+                "values": [[""]],
             },
             {
                 "range": f"{_to_col_letter(col_map['citizen_id'])}{sheet_row_num}",
@@ -622,7 +622,7 @@ def _compact_rank_slots_sync(rank_name: str):
                 moved_count += 1
             batch_updates.append({
                 "range": f"{_to_col_letter(col_map['character_name'])}{sheet_row_num}",
-                "values": [["-"]],
+                "values": [[""]],
             })
             batch_updates.append({
                 "range": f"{_to_col_letter(col_map['citizen_id'])}{sheet_row_num}",

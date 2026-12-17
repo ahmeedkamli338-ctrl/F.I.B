@@ -43,16 +43,16 @@ HR_REQUEST_ROLE_IDS = {
 }
 
 RANK_ROLE_SECTIONS = [
-    {"name": "Executive Assistant Dierctor", "role_id": 1475295756331257866, "unit_prefix": "F"},
-    {"name": "OPERATIONS OFFICER", "role_id": 1475295756318544011, "unit_prefix": "F"},
-    {"name": "COMMUNICATIN OFFICER", "role_id": 1475295756318544010, "unit_prefix": "F"},
+    {"name": "Executive Assistant Dierctor", "role_id": 1475295756331257866, "unit_prefix": "B"},
+    {"name": "OPERATIONS OFFICER", "role_id": 1475295756318544011, "unit_prefix": "B"},
+    {"name": "COMMUNICATIN OFFICER", "role_id": 1475295756318544010, "unit_prefix": "S"},
     {"name": "Supervisory special Agent", "role_id": 1475295756318544007, "unit_prefix": "S"},
     {"name": "Senior special agent", "role_id": 1475295756318544006, "unit_prefix": "S"},
-    {"name": "Special Agent", "role_id": 1475295756318544005, "unit_prefix": "B"},
-    {"name": "Field Agent III", "role_id": 1475295756318544003, "unit_prefix": "B"},
-    {"name": "Field Agent II", "role_id": 1475295756318544002, "unit_prefix": "B"},
-    {"name": "Field Agent I", "role_id": 1475295756310282351, "unit_prefix": "B"},
-    {"name": "Trainee Agent", "role_id": 1475295756310282349, "unit_prefix": "B"},
+    {"name": "Special Agent", "role_id": 1475295756318544005, "unit_prefix": "F"},
+    {"name": "Field Agent III", "role_id": 1475295756318544003, "unit_prefix": "F"},
+    {"name": "Field Agent II", "role_id": 1475295756318544002, "unit_prefix": "F"},
+    {"name": "Field Agent I", "role_id": 1475295756310282351, "unit_prefix": "F"},
+    {"name": "Trainee Agent", "role_id": 1475295756310282349, "unit_prefix": "F"},
 ]
 
 RANK_CHOICES = [
@@ -67,6 +67,11 @@ RANK_CHOICES = [
     app_commands.Choice(name="Field Agent I", value="Field Agent I"),
     app_commands.Choice(name="Trainee Agent", value="Trainee Agent"),
 ]
+
+
+def _normalize_rank_key(rank_name: str) -> str:
+    cleaned = re.sub(r"\s+", " ", (rank_name or "").strip().lower())
+    return cleaned.replace("filed", "field")
 
 
 def resolve_local_file(primary_name: str, extra_names: list):
@@ -212,9 +217,9 @@ def detect_member_rank_section(member: discord.Member):
 
 
 def get_rank_section_by_name(rank_name: str):
-    low = (rank_name or "").strip().lower()
+    target_key = _normalize_rank_key(rank_name)
     for section in RANK_ROLE_SECTIONS:
-        if section["name"].lower() == low:
+        if _normalize_rank_key(section["name"]) == target_key:
             return section
     return None
 
@@ -357,15 +362,15 @@ def _assign_hr_slot_sync(rank_name: str, character_name: str, citizen_id: str, u
         if (str_user_id and str_user_id != "0" and existing_uid == str_user_id) or (clean_char_lower and existing_char == clean_char_lower):
             raise ValueError("البيانات مسجلة مسبقا في الجدول")
 
-    target_rank_lower = rank_name.strip().lower()
+    target_rank_key = _normalize_rank_key(rank_name)
 
     for r_idx in range(header_row_idx + 1, len(all_values)):
         row = all_values[r_idx]
-        row_rank = row[col_map["rank"]].strip().lower() if len(row) > col_map["rank"] else ""
+        row_rank_key = _normalize_rank_key(row[col_map["rank"]]) if len(row) > col_map["rank"] else ""
         row_char = row[col_map["character_name"]].strip() if len(row) > col_map["character_name"] else ""
         row_unit = row[col_map["unit"]].strip() if len(row) > col_map["unit"] else ""
 
-        if row_rank == target_rank_lower and is_empty_slot_name(row_char):
+        if row_rank_key == target_rank_key and is_empty_slot_name(row_char):
             sheet_row_num = r_idx + 1
 
             batch_updates = [
@@ -424,7 +429,7 @@ def _promote_transfer_member_sync(target_rank_name: str, user_id: int, discord_u
     if not char_to_use or char_to_use == "-":
         raise ValueError("لم يتم العثور على بيانات العميل في الجدول")
 
-    target_rank_lower = target_rank_name.strip().lower()
+    target_rank_key = _normalize_rank_key(target_rank_name)
     target_row_idx = None
     target_unit = ""
 
@@ -432,9 +437,9 @@ def _promote_transfer_member_sync(target_rank_name: str, user_id: int, discord_u
         if old_row_idx is not None and r_idx == old_row_idx:
             continue
         row = all_values[r_idx]
-        row_rank = row[col_map["rank"]].strip().lower() if len(row) > col_map["rank"] else ""
+        row_rank_key = _normalize_rank_key(row[col_map["rank"]]) if len(row) > col_map["rank"] else ""
         row_char = row[col_map["character_name"]].strip() if len(row) > col_map["character_name"] else ""
-        if row_rank == target_rank_lower and is_empty_slot_name(row_char):
+        if row_rank_key == target_rank_key and is_empty_slot_name(row_char):
             target_row_idx = r_idx
             target_unit = row[col_map["unit"]].strip() if len(row) > col_map["unit"] else ""
             break
@@ -557,14 +562,14 @@ def _fire_member_from_sheet_sync(user_id: int, fallback_char_name: str = ""):
 def _compact_rank_slots_sync(rank_name: str):
     worksheet, all_values, header_row_idx, col_map = _open_sheet_and_map()
 
-    target_rank_lower = rank_name.strip().lower()
+    target_rank_key = _normalize_rank_key(rank_name)
     rank_row_indices = []
     occupied_entries = []
 
     for r_idx in range(header_row_idx + 1, len(all_values)):
         row = all_values[r_idx]
-        row_rank = row[col_map["rank"]].strip().lower() if len(row) > col_map["rank"] else ""
-        if row_rank == target_rank_lower:
+        row_rank_key = _normalize_rank_key(row[col_map["rank"]]) if len(row) > col_map["rank"] else ""
+        if row_rank_key == target_rank_key:
             rank_row_indices.append(r_idx)
             char_val = row[col_map["character_name"]].strip() if len(row) > col_map["character_name"] else ""
             if not is_empty_slot_name(char_val):

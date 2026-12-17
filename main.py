@@ -43,16 +43,16 @@ HR_REQUEST_ROLE_IDS = {
 }
 
 RANK_ROLE_SECTIONS = [
-    {"name": "Executive Assistant Dierctor", "role_id": 1475295756331257866, "unit_prefix": "B"},
-    {"name": "OPERATIONS OFFICER", "role_id": 1475295756318544011, "unit_prefix": "B"},
-    {"name": "COMMUNICATIN OFFICER", "role_id": 1475295756318544010, "unit_prefix": "S"},
+    {"name": "Executive Assistant Dierctor", "role_id": 1475295756331257866, "unit_prefix": "F"},
+    {"name": "OPERATIONS OFFICER", "role_id": 1475295756318544011, "unit_prefix": "F"},
+    {"name": "COMMUNICATIN OFFICER", "role_id": 1475295756318544010, "unit_prefix": "F"},
     {"name": "Supervisory special Agent", "role_id": 1475295756318544007, "unit_prefix": "S"},
     {"name": "Senior special agent", "role_id": 1475295756318544006, "unit_prefix": "S"},
-    {"name": "Special Agent", "role_id": 1475295756318544005, "unit_prefix": "F"},
-    {"name": "Field Agent III", "role_id": 1475295756318544003, "unit_prefix": "F"},
-    {"name": "Field Agent II", "role_id": 1475295756318544002, "unit_prefix": "F"},
-    {"name": "Field Agent I", "role_id": 1475295756310282351, "unit_prefix": "F"},
-    {"name": "Trainee Agent", "role_id": 1475295756310282349, "unit_prefix": "F"},
+    {"name": "Special Agent", "role_id": 1475295756318544005, "unit_prefix": "B"},
+    {"name": "Field Agent III", "role_id": 1475295756318544003, "unit_prefix": "B"},
+    {"name": "Field Agent II", "role_id": 1475295756318544002, "unit_prefix": "B"},
+    {"name": "Field Agent I", "role_id": 1475295756310282351, "unit_prefix": "B"},
+    {"name": "Trainee Agent", "role_id": 1475295756310282349, "unit_prefix": "B"},
 ]
 
 RANK_CHOICES = [

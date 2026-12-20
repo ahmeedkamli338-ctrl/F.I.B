@@ -1,3 +1,4 @@
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -1418,9 +1419,9 @@ async def report_panel_slash(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="Federal Investigation Bureau | نظام التقارير",
+        title="**Federal Investigation Bureau | نظام التقارير**",
         description=(
-            "اضغط على الزر بالأسفل لفتح نموذج **تقرير الحالة** وتعبئة بيانات المتهم.\n"
+            "**اضغط على الزر بالأسفل لفتح نموذج تقرير الحالة وتعبئة بيانات المتهم**.\n\n"
             "إرفاق صورة المتهم شرط أساسي لنشر التقرير بعد تعبئة البيانات."
         ),
         color=NAVY_COLOR,
@@ -1573,7 +1574,7 @@ async def hr_panel_slash(interaction: discord.Interaction):
         return
 
     embed = discord.Embed(
-        title="Federal Investigation Bureau | HR System",
+        title="**Federal Investigation Bureau | HR System**",
         description=(
             "**نظام تسجيل بيانات العملاء في سجلات مكتب التحقيقات الفيدرالي** \n\n"
             "المعلومات المطلوبة عند التقديم :\n"
@@ -1874,4 +1875,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-```[cite: 7]

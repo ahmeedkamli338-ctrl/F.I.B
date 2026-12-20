@@ -1,4 +1,3 @@
-
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -1003,17 +1002,6 @@ def _build_case_report_embeds(
 
     report_title = f"تقرير حالة | {report_id}"
     gallery_url = f"https://discord.com/channels/{REPORTS_CHANNEL_ID}/{report_id}"
-    main_embed = discord.Embed(
-        title=report_title,
-        url=gallery_url,
-        description="\n".join(lines),
-        color=NAVY_COLOR,
-        timestamp=datetime.now(timezone.utc),
-    )
-    main_embed.set_author(
-        name="Federal Investigation Bureau — Case Reports",
-        icon_url=reporter.display_avatar.url if getattr(reporter, "display_avatar", None) else None,
-    )
 
     thumb_path = find_panel_thumb_path()
     if thumb_path:
@@ -1024,8 +1012,16 @@ def _build_case_report_embeds(
     else:
         thumb_url = HR_PANEL_THUMB_URL
 
-    if thumb_url:
-        main_embed.set_thumbnail(url=thumb_url)
+    main_embed = discord.Embed(
+        title=report_title,
+        description="\n".join(lines),
+        color=NAVY_COLOR,
+        timestamp=datetime.now(timezone.utc),
+    )
+    main_embed.set_author(
+        name="Federal Investigation Bureau — Case Reports",
+        icon_url=thumb_url if thumb_url else None,
+    )
 
     safe_images = []
     for idx, (img_bytes, img_name) in enumerate(images or [], start=1):

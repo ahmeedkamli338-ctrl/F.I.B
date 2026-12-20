@@ -1173,36 +1173,6 @@ async def publish_case_report_embed(
     return True, sent_msg.jump_url
 
 
-class ReportSkipImageView(discord.ui.View):
-    def __init__(self, draft_key: str, reporter_id: int):
-        super().__init__(timeout=120)
-        self.draft_key = draft_key
-        self.reporter_id = reporter_id
-        self.completed = False
-
-    @discord.ui.button(label="إرسال التقرير بدون صورة", style=discord.ButtonStyle.secondary)
-    async def skip_image_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.reporter_id:
-            await interaction.response.send_message("هذا الزر مخصص لصاحب التقرير فقط", ephemeral=True)
-            return
-        if self.completed or self.draft_key in USED_CASE_REPORT_DRAFTS:
-            await interaction.response.send_message("تم إرسال هذا التقرير مسبقاً", ephemeral=True)
-            return
-
-        draft = PENDING_CASE_REPORTS.pop(self.draft_key, None)
-        if not draft:
-            await interaction.response.send_message("انتهت جلسة التقرير أو تم إرساله مسبقاً", ephemeral=True)
-            return
-
-        USED_CASE_REPORT_DRAFTS.add(self.draft_key)
-        self.completed = True
-        button.disabled = True
-        await interaction.response.edit_message(content="جاري نشر التقرير بدون صورة...", view=self)
-        ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
-        msg = f"تم نشر التقرير بنجاح: {info}" if ok else f"حدث خطأ: {info}"
-        await interaction.edit_original_response(content=msg, view=None)
-
-
 class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقرير (الجزء 2)"):
     phone = discord.ui.TextInput(label="رقم الهاتف", placeholder="مثال: لا يوجد هاتف", required=True, max_length=60)
     fingerprint = discord.ui.TextInput(label="بصمة المتهم", placeholder="مثال: oF333N01iwS2220", required=True, max_length=80)
@@ -1247,10 +1217,8 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
             except Exception:
                 pass
 
-        skip_view = ReportSkipImageView(self.draft_key, interaction.user.id)
         await interaction.response.send_message(
-            "أرسل **صورة المتهم** الآن في هذا الروم خلال دقيقتين لإرفاقها أو اضغط الزر للإرسال بدون صورة:",
-            view=skip_view,
+            "إرفاق **صورة المتهم** شرط أساسي لنشر التقرير. أرسل الصورة الآن في هذا الروم خلال دقيقتين:",
             ephemeral=True,
         )
 
@@ -1263,10 +1231,9 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
 
         try:
             img_msg = await bot.wait_for("message", timeout=120.0, check=check_msg)
-            if skip_view.completed or self.draft_key in USED_CASE_REPORT_DRAFTS:
+            if self.draft_key in USED_CASE_REPORT_DRAFTS:
                 return
             USED_CASE_REPORT_DRAFTS.add(self.draft_key)
-            skip_view.completed = True
             PENDING_CASE_REPORTS.pop(self.draft_key, None)
             attachment = img_msg.attachments[0]
             attachment_url = attachment.url
@@ -1281,7 +1248,7 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
                 image_filename=attachment_filename,
             )
             msg = f"تم إرفاق الصورة ونشر التقرير: {info}" if ok else f"حدث خطأ: {info}"
-            await interaction.edit_original_response(content=msg, view=None)
+            await interaction.edit_original_response(content=msg)
             if ok:
                 await asyncio.sleep(3)
                 try:
@@ -1289,13 +1256,13 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
                 except Exception:
                     pass
         except asyncio.TimeoutError:
-            if not skip_view.completed and self.draft_key not in USED_CASE_REPORT_DRAFTS:
+            if self.draft_key not in USED_CASE_REPORT_DRAFTS:
                 USED_CASE_REPORT_DRAFTS.add(self.draft_key)
-                skip_view.completed = True
                 PENDING_CASE_REPORTS.pop(self.draft_key, None)
-                ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
-                if ok:
-                    await interaction.edit_original_response(content=f"انتهى وقت الصورة، نُشر التقرير بدونها: {info}", view=None)
+                try:
+                    await interaction.edit_original_response(content="انتهى الوقت ولم يتم إرفاق صورة، تم إلغاء التقرير. ابدأ من جديد.")
+                except Exception:
+                    pass
 
 
 class ContinueReportView(discord.ui.View):
@@ -1348,10 +1315,14 @@ class CaseReportBasicModal(discord.ui.Modal, title="بيانات التقرير 
             view=view,
             ephemeral=True,
         )
-        try:
-            view.message = await interaction.original_response()
-        except Exception:
-            view.message = None
+
+        async def _attach_msg():
+            try:
+                view.message = await interaction.original_response()
+            except Exception:
+                view.message = None
+
+        asyncio.create_task(_attach_msg())
 
 
 class ReportPanelView(discord.ui.View):
@@ -1424,7 +1395,7 @@ async def report_panel_slash(interaction: discord.Interaction):
         title="Federal Investigation Bureau | نظام التقارير",
         description=(
             "اضغط على الزر بالأسفل لفتح نموذج **تقرير الحالة** وتعبئة بيانات المتهم.\n"
-            "بعد تعبئة البيانات سيطلب منك البوت إرفاق صورة المتهم مباشرة."
+            "إرفاق صورة المتهم شرط أساسي لنشر التقرير بعد تعبئة البيانات."
         ),
         color=NAVY_COLOR,
     )

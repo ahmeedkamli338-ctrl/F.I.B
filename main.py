@@ -1001,8 +1001,10 @@ def _build_case_report_embeds(
     ]
 
     report_title = f"تقرير حالة | {report_id}"
+    gallery_url = f"https://discord.com/channels/{REPORTS_CHANNEL_ID}/{report_id}"
     main_embed = discord.Embed(
         title=report_title,
+        url=gallery_url,
         description="\n".join(lines),
         color=NAVY_COLOR,
         timestamp=datetime.now(timezone.utc),
@@ -1056,9 +1058,9 @@ def _build_case_report_embeds(
 
     embeds.append(main_embed)
 
-    for extra_name in safe_images[1:10]:
+    for extra_name in safe_images[1:4]:
         extra_embed = discord.Embed(
-            title=report_title,
+            url=gallery_url,
             color=NAVY_COLOR,
         )
         extra_embed.set_image(url=f"attachment://{extra_name}")
@@ -1872,3 +1874,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+```[cite: 7]

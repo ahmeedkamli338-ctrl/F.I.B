@@ -25,6 +25,11 @@ PROMOTE_ROLE_ID = None
 FIRED_ROLE_ID = 1475295755886530589
 BLACKLIST_ROLE_ID = 1509910047470256248
 LOG_CHANNEL_ID = 1583029812656611498
+REPORTS_CHANNEL_ID = 1563758068196577300
+REPORTS_ALLOWED_ROLE_IDS = {
+    1475295756276731968,
+    1583026086093004832,
+}
 DATA_FILE = "data.json"
 CREDENTIALS_FILE = "credentials.json"
 
@@ -68,6 +73,8 @@ RANK_CHOICES = [
     app_commands.Choice(name="Trainee Agent", value="Trainee Agent"),
 ]
 
+PENDING_CASE_REPORTS = {}
+
 
 def _normalize_rank_key(rank_name: str) -> str:
     cleaned = re.sub(r"\s+", " ", (rank_name or "").strip().lower())
@@ -100,6 +107,49 @@ def find_panel_banner_path():
         HR_PANEL_BANNER_FILE,
         ["fib_bnr.jpeg", "fib_bnr.jpg", "bnr_fib.jpg", "bnr_fib.png", "bnr fib.jpg", "bnr fib.png"],
     )
+
+
+def apply_fib_panel_branding(embed: discord.Embed, footer_text: str) -> list:
+    files = []
+
+    thumb_path = find_panel_thumb_path()
+    if thumb_path:
+        t_ext = os.path.splitext(thumb_path)[1].lower() or ".png"
+        thumb_name = f"thumb_fib{t_ext}"
+        files.append(discord.File(thumb_path, filename=thumb_name))
+        thumb_url = f"attachment://{thumb_name}"
+    else:
+        thumb_url = HR_PANEL_THUMB_URL
+
+    if thumb_url:
+        embed.set_thumbnail(url=thumb_url)
+
+    banner_path = find_panel_banner_path()
+    if banner_path:
+        b_ext = os.path.splitext(banner_path)[1].lower() or ".jpeg"
+        banner_name = f"banner_fib{b_ext}"
+        files.append(discord.File(banner_path, filename=banner_name))
+        banner_url = f"attachment://{banner_name}"
+    else:
+        banner_url = HR_PANEL_BANNER_URL
+
+    if banner_url:
+        embed.set_image(url=banner_url)
+
+    footer_icon_path = find_panel_footer_icon_path()
+    if footer_icon_path:
+        f_ext = os.path.splitext(footer_icon_path)[1].lower() or ".png"
+        footer_name = f"footer_fib{f_ext}"
+        files.append(discord.File(footer_icon_path, filename=footer_name))
+        embed.set_footer(text=footer_text, icon_url=f"attachment://{footer_name}")
+    elif HR_PANEL_FOOTER_ICON_URL:
+        embed.set_footer(text=footer_text, icon_url=HR_PANEL_FOOTER_ICON_URL)
+    elif thumb_url:
+        embed.set_footer(text=footer_text, icon_url=thumb_url)
+    else:
+        embed.set_footer(text=footer_text)
+
+    return files
 
 
 def load_data():
@@ -206,6 +256,17 @@ def can_approve_hr(user) -> bool:
     roles = getattr(user, "roles", None)
     if roles:
         return discord.utils.get(roles, id=HR_APPROVER_ROLE_ID) is not None
+    return False
+
+
+def can_use_reports(user) -> bool:
+    if getattr(user, "id", None) in ALLOWED_USER_IDS:
+        return True
+    roles = getattr(user, "roles", None)
+    if roles:
+        if any(r.id in REPORTS_ALLOWED_ROLE_IDS for r in roles):
+            return True
+        return discord.utils.get(roles, id=ALLOWED_ROLE_ID) is not None
     return False
 
 
@@ -875,6 +936,316 @@ class HRPanelView(discord.ui.View):
         await interaction.response.send_modal(HRRequestModal(rank_name=section["name"]))
 
 
+async def _get_reports_channel(guild: discord.Guild):
+    report_channel = None
+    if guild:
+        report_channel = guild.get_channel(REPORTS_CHANNEL_ID)
+        if not report_channel:
+            try:
+                report_channel = await guild.fetch_channel(REPORTS_CHANNEL_ID)
+            except Exception:
+                report_channel = None
+    if not report_channel:
+        report_channel = bot.get_channel(REPORTS_CHANNEL_ID)
+    return report_channel
+
+
+def _build_case_report_embed(
+    reporter: discord.abc.User,
+    draft: dict,
+    report_id: str,
+    image_url: str = None,
+) -> tuple[discord.Embed, list]:
+    files = []
+    embed = discord.Embed(
+        title=f"تقرير حالة | {report_id}",
+        color=discord.Color.from_rgb(15, 45, 95),
+        timestamp=datetime.now(timezone.utc),
+    )
+    embed.set_author(
+        name="Federal Investigation Bureau — Case Reports",
+        icon_url=reporter.display_avatar.url if getattr(reporter, "display_avatar", None) else None,
+    )
+    embed.add_field(name="مسؤول الحالة", value=reporter.mention, inline=True)
+    embed.add_field(name="المشاركون بالحالة", value=draft.get("participants") or "لا يوجد مشاركين", inline=True)
+    embed.add_field(name="رقم القضية", value=f"`{report_id}`", inline=True)
+
+    embed.add_field(name="اسم المتهم", value=f"**{draft.get('suspect_name') or '-'}**", inline=True)
+    embed.add_field(name="العصابة", value=draft.get("gang") or "لا يوجد عصابة", inline=True)
+    embed.add_field(name="المنصب في العصابة", value=draft.get("gang_role") or "لا يوجد منصب", inline=True)
+
+    embed.add_field(name="رقم الهاتف", value=draft.get("phone") or "لا يوجد هاتف", inline=True)
+    embed.add_field(name="بصمة المتهم", value=f"`{draft.get('fingerprint') or '-'}`", inline=True)
+    embed.add_field(name="موقع إلقاء القبض", value=draft.get("location") or "-", inline=True)
+
+    embed.add_field(name="التهم الموجهة", value=draft.get("charges") or "-", inline=False)
+    embed.add_field(name="الإجراء النهائي", value=draft.get("final_action") or "-", inline=False)
+
+    thumb_path = find_panel_thumb_path()
+    if thumb_path:
+        t_ext = os.path.splitext(thumb_path)[1].lower() or ".png"
+        thumb_name = f"report_thumb{t_ext}"
+        files.append(discord.File(thumb_path, filename=thumb_name))
+        thumb_url = f"attachment://{thumb_name}"
+    else:
+        thumb_url = HR_PANEL_THUMB_URL
+
+    if thumb_url:
+        embed.set_thumbnail(url=thumb_url)
+
+    if image_url:
+        embed.set_image(url=image_url)
+
+    footer_text = f"ReporterID:{reporter.id} | {reporter.display_name}"
+    footer_icon_path = find_panel_footer_icon_path()
+    if footer_icon_path:
+        f_ext = os.path.splitext(footer_icon_path)[1].lower() or ".png"
+        footer_name = f"report_footer{f_ext}"
+        files.append(discord.File(footer_icon_path, filename=footer_name))
+        embed.set_footer(text=footer_text, icon_url=f"attachment://{footer_name}")
+    elif HR_PANEL_FOOTER_ICON_URL:
+        embed.set_footer(text=footer_text, icon_url=HR_PANEL_FOOTER_ICON_URL)
+    elif thumb_url:
+        embed.set_footer(text=footer_text, icon_url=thumb_url)
+    else:
+        embed.set_footer(text=footer_text)
+
+    return embed, files
+
+
+def _extract_report_from_message(msg: discord.Message):
+    if not msg.embeds:
+        return None
+    emb = msg.embeds[0]
+    title = emb.title or ""
+    if not title.startswith("تقرير حالة |"):
+        return None
+
+    report_id = title.split("|", 1)[1].strip() if "|" in title else str(msg.id)
+    reporter_id = None
+    footer_text = emb.footer.text if emb.footer and emb.footer.text else ""
+    match_footer = re.search(r"ReporterID:(\d+)", footer_text)
+    if match_footer:
+        reporter_id = int(match_footer.group(1))
+    elif msg.mentions:
+        reporter_id = msg.mentions[0].id
+
+    fields_map = {f.name: f.value for f in emb.fields}
+    if reporter_id is None and "مستلم الحالة" in fields_map:
+        m_field = re.search(r"<@!?(\d+)>", fields_map["مستلم الحالة"])
+        if m_field:
+            reporter_id = int(m_field.group(1))
+
+    if reporter_id is None:
+        return None
+
+    suspect_raw = fields_map.get("اسم المتهم", "-")
+    suspect_clean = suspect_raw.replace("**", "").strip()
+
+    return {
+        "report_id": report_id,
+        "reporter_id": reporter_id,
+        "suspect_name": suspect_clean,
+        "charges": fields_map.get("التهم الموجهة", "-"),
+        "final_action": fields_map.get("الإجراء النهائي", "-"),
+        "has_image": bool(emb.image and emb.image.url),
+        "created_at": msg.created_at,
+        "jump_url": msg.jump_url,
+    }
+
+
+async def _fetch_discord_reports(guild: discord.Guild, limit: int = 1000):
+    report_channel = await _get_reports_channel(guild)
+    if not report_channel:
+        return None, "لم يتم العثور على روم التقارير"
+
+    items = []
+    try:
+        async for msg in report_channel.history(limit=limit):
+            parsed = _extract_report_from_message(msg)
+            if parsed:
+                items.append(parsed)
+    except discord.Forbidden:
+        return None, "البوت لا يمتلك صلاحية قراءة سجل الرسائل في روم التقارير"
+    except Exception as e:
+        return None, f"تعذر قراءة سجل التقارير {e}"
+
+    return items, None
+
+
+async def publish_case_report_embed(
+    guild: discord.Guild,
+    reporter: discord.abc.User,
+    draft: dict,
+    image_url: str = None,
+):
+    report_channel = await _get_reports_channel(guild)
+    if not report_channel:
+        return False, "لم يتم العثور على روم التقارير"
+
+    date_part = datetime.now(timezone.utc).strftime("%Y%m%d")
+    time_part = datetime.now(timezone.utc).strftime("%H%M%S")
+    report_id = f"FIB-{date_part}-{time_part}"
+
+    embed, files = _build_case_report_embed(reporter, draft, report_id, image_url=image_url)
+
+    try:
+        if files:
+            sent_msg = await report_channel.send(
+                content=f"لـ الحالة : {reporter.mention}",
+                embed=embed,
+                files=files,
+            )
+        else:
+            sent_msg = await report_channel.send(
+                content=f"لـ الحالة : {reporter.mention}",
+                embed=embed,
+            )
+        await sent_msg.add_reaction("✅")
+    except Exception as e:
+        return False, f"تعذر إرسال التقرير {e}"
+
+    return True, sent_msg.jump_url
+
+
+class ReportSkipImageView(discord.ui.View):
+    def __init__(self, draft_key: str, reporter_id: int):
+        super().__init__(timeout=120)
+        self.draft_key = draft_key
+        self.reporter_id = reporter_id
+        self.completed = False
+
+    @discord.ui.button(label="إرسال التقرير بدون صورة", style=discord.ButtonStyle.secondary)
+    async def skip_image_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.reporter_id:
+            await interaction.response.send_message("هذا الزر مخصص لصاحب التقرير فقط", ephemeral=True)
+            return
+        if self.completed:
+            await interaction.response.send_message("تم إرسال التقرير مسبقاً", ephemeral=True)
+            return
+
+        draft = PENDING_CASE_REPORTS.pop(self.draft_key, None)
+        if not draft:
+            await interaction.response.send_message("انتهت جلسة التقرير", ephemeral=True)
+            return
+
+        self.completed = True
+        button.disabled = True
+        await interaction.response.edit_message(content="جاري نشر التقرير بدون صورة...", view=self)
+        ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
+        msg = f"تم نشر التقرير بنجاح: {info}" if ok else f"حدث خطأ: {info}"
+        await interaction.edit_original_response(content=msg, view=None)
+
+
+class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقرير (الجزء 2)"):
+    phone = discord.ui.TextInput(label="رقم الهاتف", placeholder="مثال: لا يوجد هاتف", required=True, max_length=60)
+    fingerprint = discord.ui.TextInput(label="بصمة المتهم", placeholder="مثال: oF333N01iwS2220", required=True, max_length=80)
+    location = discord.ui.TextInput(label="موقع إلقاء القبض", placeholder="مثال: بالقرب مبنى FIB", required=True, max_length=120)
+    charges = discord.ui.TextInput(label="التهم الموجهة", placeholder="مثال: تبادل إطلاق نار", required=True, max_length=250)
+    final_action = discord.ui.TextInput(label="الإجراء النهائي", style=discord.TextStyle.paragraph, required=True, max_length=300)
+
+    def __init__(self, draft_key: str):
+        super().__init__()
+        self.draft_key = draft_key
+
+    async def on_submit(self, interaction: discord.Interaction):
+        draft = PENDING_CASE_REPORTS.get(self.draft_key)
+        if not draft:
+            await interaction.response.send_message("انتهت جلسة التقرير، ابدأ من جديد.", ephemeral=True)
+            return
+
+        draft.update({
+            "phone": self.phone.value.strip(),
+            "fingerprint": self.fingerprint.value.strip(),
+            "location": self.location.value.strip(),
+            "charges": self.charges.value.strip(),
+            "final_action": self.final_action.value.strip(),
+        })
+
+        skip_view = ReportSkipImageView(self.draft_key, interaction.user.id)
+        await interaction.response.send_message(
+            "أرسل **صورة المتهم** الآن في هذه القناة خلال دقيقتين لإرفاقها بالتقرير، أو اضغط الزر للإرسال بدون صورة:",
+            view=skip_view,
+            ephemeral=True,
+        )
+
+        def check_msg(m: discord.Message):
+            return (
+                m.author.id == interaction.user.id
+                and m.channel.id == interaction.channel.id
+                and len(m.attachments) > 0
+            )
+
+        try:
+            img_msg = await bot.wait_for("message", timeout=120.0, check=check_msg)
+            if skip_view.completed:
+                return
+            skip_view.completed = True
+            ok, info = await publish_case_report_embed(
+                interaction.guild,
+                interaction.user,
+                draft,
+                image_url=img_msg.attachments[0].url,
+            )
+            PENDING_CASE_REPORTS.pop(self.draft_key, None)
+            msg = f"تم إرفاق الصورة ونشر التقرير: {info}" if ok else f"حدث خطأ: {info}"
+            await interaction.edit_original_response(content=msg, view=None)
+        except asyncio.TimeoutError:
+            if not skip_view.completed:
+                skip_view.completed = True
+                ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
+                PENDING_CASE_REPORTS.pop(self.draft_key, None)
+                if ok:
+                    await interaction.edit_original_response(content=f"انتهى وقت الصورة، نُشر التقرير بدونها: {info}", view=None)
+
+
+class ContinueReportView(discord.ui.View):
+    def __init__(self, draft_key: str, reporter_id: int):
+        super().__init__(timeout=300)
+        self.draft_key = draft_key
+        self.reporter_id = reporter_id
+
+    @discord.ui.button(label="إكمال بقية البيانات (الجزء 2)", style=discord.ButtonStyle.success)
+    async def continue_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.reporter_id:
+            await interaction.response.send_message("هذا الزر مخصص لصاحب التقرير فقط", ephemeral=True)
+            return
+        await interaction.response.send_modal(CaseReportDetailsModal(self.draft_key))
+
+
+class CaseReportBasicModal(discord.ui.Modal, title="بيانات التقرير (الجزء 1)"):
+    participants = discord.ui.TextInput(label="المشاركون بالحالة", placeholder="لا يوجد مشاركين", required=True, max_length=120)
+    suspect_name = discord.ui.TextInput(label="اسم المتهم", placeholder="مثال: PSXIX oG", required=True, max_length=80)
+    gang = discord.ui.TextInput(label="العصابة", placeholder="لا يوجد عصابة", required=True, max_length=80)
+    gang_role = discord.ui.TextInput(label="المنصب في العصابة", placeholder="لا يوجد منصب", required=True, max_length=80)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        draft_key = f"{interaction.user.id}:{int(datetime.now(timezone.utc).timestamp())}"
+        PENDING_CASE_REPORTS[draft_key] = {
+            "participants": self.participants.value.strip(),
+            "suspect_name": self.suspect_name.value.strip(),
+            "gang": self.gang.value.strip(),
+            "gang_role": self.gang_role.value.strip(),
+        }
+        await interaction.response.send_message(
+            "تم حفظ الجزء الأول. اضغط الزر لإدخال رقم الهاتف، البصمة، الموقع، التهم، والإجراء النهائي:",
+            view=ContinueReportView(draft_key, interaction.user.id),
+            ephemeral=True,
+        )
+
+
+class ReportPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="تسجيل تقرير جديد", style=discord.ButtonStyle.primary, custom_id="open_case_report_btn")
+    async def open_report_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not can_use_reports(interaction.user):
+            await interaction.response.send_message("عذرا لا تمتلك صلاحية تسجيل التقارير", ephemeral=True)
+            return
+        await interaction.response.send_modal(CaseReportBasicModal())
+
+
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     print(f"Slash command error {interaction.command.name if interaction.command else 'unknown'} {error}")
@@ -918,8 +1289,164 @@ async def on_member_update(before: discord.Member, after: discord.Member):
 async def on_ready():
     bot.add_view(HRPanelView())
     bot.add_view(HRReviewView(0, "", "", "", ""))
+    bot.add_view(ReportPanelView())
     await bot.tree.sync()
     print(f"البوت متصل {bot.user.name}")
+
+
+@bot.tree.command(name="report-panel", description="إرسال لوحة تسجيل التقارير")
+async def report_panel_slash(interaction: discord.Interaction):
+    if not has_permission(interaction.user):
+        await interaction.response.send_message("عذرا لا تمتلك الصلاحية لاستخدام هذا الأمر", ephemeral=True)
+        return
+
+    embed = discord.Embed(
+        title="Federal Investigation Bureau | نظام التقارير",
+        description=(
+            "اضغط على الزر بالأسفل لفتح نموذج **تقرير الحالة** وتعبئة بيانات المتهم.\n"
+            "بعد تعبئة البيانات سيطلب منك البوت إرفاق صورة المتهم مباشرة."
+        ),
+        color=discord.Color.dark_theme(),
+    )
+
+    files = apply_fib_panel_branding(embed, "Federal Investigation Bureau Case Reports System")
+    if files:
+        await interaction.response.send_message(embed=embed, files=files, view=ReportPanelView())
+    else:
+        await interaction.response.send_message(embed=embed, view=ReportPanelView())
+
+
+@bot.tree.command(name="my-reports", description="عرض التقارير التي قمت بإدخالها مسبقاً")
+async def my_reports_slash(interaction: discord.Interaction):
+    if not can_use_reports(interaction.user):
+        await interaction.response.send_message("عذرا لا تمتلك الصلاحية لاستخدام هذا الأمر", ephemeral=True)
+        return
+
+    await interaction.response.defer(ephemeral=True)
+
+    all_reports, err = await _fetch_discord_reports(interaction.guild, limit=1000)
+    if err:
+        await interaction.followup.send(err, ephemeral=True)
+        return
+
+    user_reports = [r for r in all_reports if r["reporter_id"] == interaction.user.id]
+    with_img = sum(1 for r in user_reports if r["has_image"])
+
+    embed = discord.Embed(
+        title=f"سجل تقارير {interaction.user.display_name}",
+        description=(
+            f"إجمالي تقاريرك المسجلة: **{len(user_reports)}**\n"
+            f"تقارير مرفقة بصورة: **{with_img}** | بدون صورة: **{len(user_reports) - with_img}**"
+        ),
+        color=discord.Color.from_rgb(15, 45, 95),
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    if user_reports:
+        lines = []
+        for idx, r in enumerate(user_reports[:15], start=1):
+            date_str = r["created_at"].strftime("%Y-%m-%d")
+            img_tag = "بصورة" if r["has_image"] else "بدون صورة"
+            lines.append(
+                f"**{idx}.** `{r['report_id']}` — المتهم: **{r['suspect_name']}** ({img_tag}) | {date_str} — [عرض التقرير]({r['jump_url']})"
+            )
+        embed.add_field(name="آخر التقارير المدخلة", value="\n".join(lines), inline=False)
+        if len(user_reports) > 15:
+            embed.set_footer(text=f"يتم عرض أحدث 15 تقرير من أصل {len(user_reports)}")
+    else:
+        embed.add_field(name="ملاحظة", value="لا توجد أي تقارير مسجلة باسمك حتى الآن.", inline=False)
+
+    await interaction.followup.send(embed=embed, ephemeral=True)
+
+
+@bot.tree.command(name="reports-audit", description="جرد التقارير وإظهار الفروقات للمسؤولين")
+@app_commands.describe(
+    member="فحص تقارير عضو محدد (اختياري)",
+    days="عدد الأيام للمقارنة (مثال: 7 للجرد الأسبوعي، 0 للكل)",
+    target="الحد المطلوب لكل عضو لحساب الفرق (اختياري)",
+)
+async def reports_audit_slash(
+    interaction: discord.Interaction,
+    member: discord.Member = None,
+    days: int = 0,
+    target: int = 0,
+):
+    if not has_permission(interaction.user):
+        await interaction.response.send_message("عذرا لا تمتلك الصلاحية لاستخدام هذا الأمر", ephemeral=True)
+        return
+
+    await interaction.response.defer(ephemeral=True)
+
+    reports, err = await _fetch_discord_reports(interaction.guild, limit=1500)
+    if err:
+        await interaction.followup.send(err, ephemeral=True)
+        return
+
+    if days > 0:
+        now_ts = datetime.now(timezone.utc).timestamp()
+        reports = [
+            r for r in reports
+            if (now_ts - r["created_at"].timestamp()) <= days * 86400
+        ]
+
+    if member:
+        user_reports = [r for r in reports if r["reporter_id"] == member.id]
+        with_img = sum(1 for r in user_reports if r["has_image"])
+        embed = discord.Embed(
+            title=f"جرد تقارير {member.display_name}",
+            description=f"الإجمالي: **{len(user_reports)}** | بصورة: **{with_img}** | بدون صورة: **{len(user_reports) - with_img}**",
+            color=discord.Color.gold(),
+            timestamp=datetime.now(timezone.utc),
+        )
+        if user_reports:
+            last_items = "\n".join(
+                f"- `{r['report_id']}` | المتهم: **{r['suspect_name']}** | {'صورة' if r['has_image'] else 'بدون صورة'} | [الرسالة]({r['jump_url']})"
+                for r in user_reports[:12]
+            )
+            embed.add_field(name="آخر التقارير", value=last_items, inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
+        return
+
+    stats = {}
+    for r in reports:
+        uid = r["reporter_id"]
+        if uid not in stats:
+            stats[uid] = {"total": 0, "images": 0}
+        stats[uid]["total"] += 1
+        if r["has_image"]:
+            stats[uid]["images"] += 1
+
+    if not stats:
+        await interaction.followup.send("لا توجد تقارير مطابقة في روم التقارير.", ephemeral=True)
+        return
+
+    sorted_users = sorted(stats.items(), key=lambda x: x[1]["total"], reverse=True)
+    top_count = sorted_users[0][1]["total"]
+    avg_count = sum(v["total"] for _, v in sorted_users) / len(sorted_users)
+
+    lines = []
+    for idx, (uid, info) in enumerate(sorted_users, start=1):
+        total = info["total"]
+        imgs = info["images"]
+        diff_top = total - top_count
+        diff_str = "الأعلى" if diff_top == 0 else f"{diff_top}"
+        extra = ""
+        if target > 0:
+            gap = total - target
+            extra = f" | عن الهدف: {'+' if gap >= 0 else ''}{gap}"
+        lines.append(f"**{idx}.** <@{uid}> — **{total}** (صور: {imgs} | فرق الأول: {diff_str}{extra})")
+
+    embed = discord.Embed(
+        title="جرد وفروقات التقارير",
+        description="\n".join(lines),
+        color=discord.Color.green(),
+        timestamp=datetime.now(timezone.utc),
+    )
+    embed.add_field(name="المتوسط", value=f"{avg_count:.1f}", inline=True)
+    embed.add_field(name="الأعلى", value=f"{top_count}", inline=True)
+    embed.add_field(name="إجمالي التقارير", value=f"{len(reports)}", inline=True)
+
+    await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 @bot.tree.command(name="hr-panel", description="إرسال لوحة طلب HR")
@@ -941,45 +1468,7 @@ async def hr_panel_slash(interaction: discord.Interaction):
         color=discord.Color.dark_theme(),
     )
 
-    files = []
-
-    thumb_path = find_panel_thumb_path()
-    if thumb_path:
-        t_ext = os.path.splitext(thumb_path)[1].lower() or ".png"
-        thumb_name = f"thumb_fib{t_ext}"
-        files.append(discord.File(thumb_path, filename=thumb_name))
-        thumb_url = f"attachment://{thumb_name}"
-    else:
-        thumb_url = HR_PANEL_THUMB_URL
-
-    if thumb_url:
-        embed.set_thumbnail(url=thumb_url)
-
-    banner_path = find_panel_banner_path()
-    if banner_path:
-        b_ext = os.path.splitext(banner_path)[1].lower() or ".jpeg"
-        banner_name = f"banner_fib{b_ext}"
-        files.append(discord.File(banner_path, filename=banner_name))
-        banner_url = f"attachment://{banner_name}"
-    else:
-        banner_url = HR_PANEL_BANNER_URL
-
-    if banner_url:
-        embed.set_image(url=banner_url)
-
-    footer_icon_path = find_panel_footer_icon_path()
-    if footer_icon_path:
-        f_ext = os.path.splitext(footer_icon_path)[1].lower() or ".png"
-        footer_name = f"footer_fib{f_ext}"
-        files.append(discord.File(footer_icon_path, filename=footer_name))
-        embed.set_footer(text="Federal Investigation Bureau HR System", icon_url=f"attachment://{footer_name}")
-    elif HR_PANEL_FOOTER_ICON_URL:
-        embed.set_footer(text="Federal Investigation Bureau HR System", icon_url=HR_PANEL_FOOTER_ICON_URL)
-    elif thumb_url:
-        embed.set_footer(text="Federal Investigation Bureau HR System", icon_url=thumb_url)
-    else:
-        embed.set_footer(text="Federal Investigation Bureau HR System")
-
+    files = apply_fib_panel_branding(embed, "Federal Investigation Bureau HR System")
     if files:
         await interaction.response.send_message(embed=embed, files=files, view=HRPanelView())
     else:
@@ -1122,6 +1611,11 @@ async def update_slash(interaction: discord.Interaction, rank: app_commands.Choi
                     continue
                 m_obj = guild.get_member(uid)
                 if not m_obj:
+                    try:
+                        m_obj = await guild.fetch_member(uid)
+                    except Exception:
+                        m_obj = None
+                if not m_obj:
                     continue
                 await apply_member_rank_role(guild, m_obj, target_rank_name)
                 role_updates += 1
@@ -1130,8 +1624,8 @@ async def update_slash(interaction: discord.Interaction, rank: app_commands.Choi
                     try:
                         await m_obj.edit(nick=new_nick)
                         nick_updates += 1
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"Nick update failed for {uid}: {e}")
 
         await interaction.followup.send(
             f"تم ترتيب كامل أعضاء رتبة {target_rank_name} المسجلون {result['occupied_count']} من أصل {result['total_slots']} الصفوف المحدثة {result['moved_count']} الأسماء المحدثة {nick_updates} الرتب المحدثة {role_updates}",

@@ -1283,7 +1283,7 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
             msg = f"تم إرفاق الصورة ونشر التقرير: {info}" if ok else f"حدث خطأ: {info}"
             await interaction.edit_original_response(content=msg, view=None)
             if ok:
-                await asyncio.sleep(5)
+                await asyncio.sleep(3)
                 try:
                     await img_msg.delete()
                 except Exception:

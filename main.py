@@ -77,6 +77,7 @@ RANK_CHOICES = [
 ]
 
 PENDING_CASE_REPORTS = {}
+USED_CASE_REPORT_DRAFTS = set()
 
 
 def _normalize_rank_key(rank_name: str) -> str:
@@ -1184,15 +1185,16 @@ class ReportSkipImageView(discord.ui.View):
         if interaction.user.id != self.reporter_id:
             await interaction.response.send_message("هذا الزر مخصص لصاحب التقرير فقط", ephemeral=True)
             return
-        if self.completed:
-            await interaction.response.send_message("تم إرسال التقرير مسبقاً", ephemeral=True)
+        if self.completed or self.draft_key in USED_CASE_REPORT_DRAFTS:
+            await interaction.response.send_message("تم إرسال هذا التقرير مسبقاً", ephemeral=True)
             return
 
         draft = PENDING_CASE_REPORTS.pop(self.draft_key, None)
         if not draft:
-            await interaction.response.send_message("انتهت جلسة التقرير", ephemeral=True)
+            await interaction.response.send_message("انتهت جلسة التقرير أو تم إرساله مسبقاً", ephemeral=True)
             return
 
+        USED_CASE_REPORT_DRAFTS.add(self.draft_key)
         self.completed = True
         button.disabled = True
         await interaction.response.edit_message(content="جاري نشر التقرير بدون صورة...", view=self)
@@ -1208,16 +1210,26 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
     charges = discord.ui.TextInput(label="التهم الموجهة", placeholder="مثال: تبادل إطلاق نار", required=True, max_length=250)
     final_action = discord.ui.TextInput(label="الإجراء النهائي", style=discord.TextStyle.paragraph, required=True, max_length=300)
 
-    def __init__(self, draft_key: str):
+    def __init__(self, draft_key: str, parent_view: "ContinueReportView" = None):
         super().__init__()
         self.draft_key = draft_key
+        self.parent_view = parent_view
 
     async def on_submit(self, interaction: discord.Interaction):
-        draft = PENDING_CASE_REPORTS.get(self.draft_key)
-        if not draft:
-            await interaction.response.send_message("انتهت جلسة التقرير، ابدأ من جديد.", ephemeral=True)
+        if self.draft_key in USED_CASE_REPORT_DRAFTS:
+            await interaction.response.send_message("تم إرسال هذا التقرير مسبقاً ولا يمكن تكراره.", ephemeral=True)
             return
 
+        draft = PENDING_CASE_REPORTS.get(self.draft_key)
+        if not draft:
+            await interaction.response.send_message("انتهت جلسة التقرير أو تم إرساله مسبقاً، ابدأ من جديد.", ephemeral=True)
+            return
+
+        if draft.get("submitted"):
+            await interaction.response.send_message("جاري معالجة هذا التقرير بالفعل.", ephemeral=True)
+            return
+
+        draft["submitted"] = True
         draft.update({
             "phone": self.phone.value.strip(),
             "fingerprint": self.fingerprint.value.strip(),
@@ -1225,6 +1237,15 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
             "charges": self.charges.value.strip(),
             "final_action": self.final_action.value.strip(),
         })
+
+        if self.parent_view:
+            self.parent_view.used = True
+            for child in self.parent_view.children:
+                child.disabled = True
+            try:
+                await self.parent_view.message.edit(content="تم إرسال بيانات التقرير، هذا الزر مقفل.", view=self.parent_view)
+            except Exception:
+                pass
 
         skip_view = ReportSkipImageView(self.draft_key, interaction.user.id)
         await interaction.response.send_message(
@@ -1242,9 +1263,11 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
 
         try:
             img_msg = await bot.wait_for("message", timeout=120.0, check=check_msg)
-            if skip_view.completed:
+            if skip_view.completed or self.draft_key in USED_CASE_REPORT_DRAFTS:
                 return
+            USED_CASE_REPORT_DRAFTS.add(self.draft_key)
             skip_view.completed = True
+            PENDING_CASE_REPORTS.pop(self.draft_key, None)
             attachment = img_msg.attachments[0]
             attachment_url = attachment.url
             attachment_bytes = await attachment.read()
@@ -1257,7 +1280,6 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
                 image_bytes=attachment_bytes,
                 image_filename=attachment_filename,
             )
-            PENDING_CASE_REPORTS.pop(self.draft_key, None)
             msg = f"تم إرفاق الصورة ونشر التقرير: {info}" if ok else f"حدث خطأ: {info}"
             await interaction.edit_original_response(content=msg, view=None)
             if ok:
@@ -1267,10 +1289,11 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
                 except Exception:
                     pass
         except asyncio.TimeoutError:
-            if not skip_view.completed:
+            if not skip_view.completed and self.draft_key not in USED_CASE_REPORT_DRAFTS:
+                USED_CASE_REPORT_DRAFTS.add(self.draft_key)
                 skip_view.completed = True
-                ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
                 PENDING_CASE_REPORTS.pop(self.draft_key, None)
+                ok, info = await publish_case_report_embed(interaction.guild, interaction.user, draft, image_url=None)
                 if ok:
                     await interaction.edit_original_response(content=f"انتهى وقت الصورة، نُشر التقرير بدونها: {info}", view=None)
 
@@ -1280,13 +1303,28 @@ class ContinueReportView(discord.ui.View):
         super().__init__(timeout=300)
         self.draft_key = draft_key
         self.reporter_id = reporter_id
+        self.used = False
+        self.message = None
 
     @discord.ui.button(label="إكمال بقية البيانات (الجزء 2)", style=discord.ButtonStyle.success)
     async def continue_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.reporter_id:
             await interaction.response.send_message("هذا الزر مخصص لصاحب التقرير فقط", ephemeral=True)
             return
-        await interaction.response.send_modal(CaseReportDetailsModal(self.draft_key))
+        if self.used or self.draft_key in USED_CASE_REPORT_DRAFTS or self.draft_key not in PENDING_CASE_REPORTS:
+            button.disabled = True
+            try:
+                await interaction.response.edit_message(content="تم استخدام هذا الزر مسبقاً وهو مقفل.", view=self)
+            except Exception:
+                await interaction.response.send_message("تم استخدام هذا الزر مسبقاً وهو مقفل.", ephemeral=True)
+            return
+        self.used = True
+        button.disabled = True
+        try:
+            await interaction.message.edit(content="تم فتح نموذج الجزء الثاني، هذا الزر مقفل.", view=self)
+        except Exception:
+            pass
+        await interaction.response.send_modal(CaseReportDetailsModal(self.draft_key, parent_view=self))
 
 
 class CaseReportBasicModal(discord.ui.Modal, title="بيانات التقرير (الجزء 1)"):
@@ -1302,12 +1340,18 @@ class CaseReportBasicModal(discord.ui.Modal, title="بيانات التقرير 
             "suspect_name": self.suspect_name.value.strip(),
             "gang": self.gang.value.strip(),
             "gang_role": self.gang_role.value.strip(),
+            "submitted": False,
         }
+        view = ContinueReportView(draft_key, interaction.user.id)
         await interaction.response.send_message(
             "تم حفظ الجزء الأول. اضغط الزر لإدخال رقم الهاتف، البصمة، الموقع، التهم، والإجراء النهائي:",
-            view=ContinueReportView(draft_key, interaction.user.id),
+            view=view,
             ephemeral=True,
         )
+        try:
+            view.message = await interaction.original_response()
+        except Exception:
+            view.message = None
 
 
 class ReportPanelView(discord.ui.View):

@@ -2,6 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 from aiohttp import web
+import io
 import re
 import json
 import os
@@ -25,7 +26,7 @@ PROMOTE_ROLE_ID = None
 FIRED_ROLE_ID = 1475295755886530589
 BLACKLIST_ROLE_ID = 1509910047470256248
 LOG_CHANNEL_ID = 1583029812656611498
-REPORTS_CHANNEL_ID = 1563758068196577300
+REPORTS_CHANNEL_ID = 1583028947581542520
 REPORTS_ALLOWED_ROLE_IDS = {
     1475295756276731968,
     1583026086093004832,
@@ -979,10 +980,27 @@ def _build_case_report_embed(
     draft: dict,
     report_id: str,
     image_url: str = None,
+    image_bytes: bytes = None,
+    image_filename: str = "suspect.png",
 ) -> tuple[discord.Embed, list]:
     files = []
+    lines = [
+        f"• مسؤول الحالة: {reporter.mention}",
+        f"• المشاركون بالحالة: `{draft.get('participants') or 'لا يوجد مشاركين'}`",
+        f"• رقم القضية: `{report_id}`",
+        f"• اسم المتهم: **{draft.get('suspect_name') or '-'}**",
+        f"• العصابة: `{draft.get('gang') or 'لا يوجد عصابة'}`",
+        f"• المنصب في العصابة: `{draft.get('gang_role') or 'لا يوجد منصب'}`",
+        f"• رقم الهاتف: `{draft.get('phone') or 'لا يوجد هاتف'}`",
+        f"• بصمة المتهم: `{draft.get('fingerprint') or '-'}`",
+        f"• موقع إلقاء القبض: `{draft.get('location') or '-'}`",
+        f"• التهم الموجهة: `{draft.get('charges') or '-'}`",
+        f"• الإجراء النهائي: `{draft.get('final_action') or '-'}`",
+    ]
+
     embed = discord.Embed(
         title=f"تقرير حالة | {report_id}",
+        description="\n".join(lines),
         color=NAVY_COLOR,
         timestamp=datetime.now(timezone.utc),
     )
@@ -990,20 +1008,6 @@ def _build_case_report_embed(
         name="Federal Investigation Bureau — Case Reports",
         icon_url=reporter.display_avatar.url if getattr(reporter, "display_avatar", None) else None,
     )
-    embed.add_field(name="مستلم الحالة", value=reporter.mention, inline=True)
-    embed.add_field(name="المشاركون بالحالة", value=draft.get("participants") or "لا يوجد مشاركين", inline=True)
-    embed.add_field(name="رقم القضية", value=f"`{report_id}`", inline=True)
-
-    embed.add_field(name="اسم المتهم", value=f"**{draft.get('suspect_name') or '-'}**", inline=True)
-    embed.add_field(name="العصابة", value=draft.get("gang") or "لا يوجد عصابة", inline=True)
-    embed.add_field(name="المنصب في العصابة", value=draft.get("gang_role") or "لا يوجد منصب", inline=True)
-
-    embed.add_field(name="رقم الهاتف", value=draft.get("phone") or "لا يوجد هاتف", inline=True)
-    embed.add_field(name="بصمة المتهم", value=f"`{draft.get('fingerprint') or '-'}`", inline=True)
-    embed.add_field(name="موقع إلقاء القبض", value=draft.get("location") or "-", inline=True)
-
-    embed.add_field(name="التهم الموجهة", value=draft.get("charges") or "-", inline=False)
-    embed.add_field(name="الإجراء النهائي", value=draft.get("final_action") or "-", inline=False)
 
     thumb_path = find_panel_thumb_path()
     if thumb_path:
@@ -1017,7 +1021,14 @@ def _build_case_report_embed(
     if thumb_url:
         embed.set_thumbnail(url=thumb_url)
 
-    if image_url:
+    if image_bytes:
+        safe_ext = os.path.splitext(image_filename or "suspect.png")[1].lower()
+        if safe_ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            safe_ext = ".png"
+        safe_name = f"suspect_photo{safe_ext}"
+        files.append(discord.File(io.BytesIO(image_bytes), filename=safe_name))
+        embed.set_image(url=f"attachment://{safe_name}")
+    elif image_url:
         embed.set_image(url=image_url)
 
     footer_text = f"ReporterID:{reporter.id} | {reporter.display_name}"
@@ -1054,25 +1065,45 @@ def _extract_report_from_message(msg: discord.Message):
     elif msg.mentions:
         reporter_id = msg.mentions[0].id
 
+    desc = emb.description or ""
     fields_map = {f.name: f.value for f in emb.fields}
-    if reporter_id is None and "مستلم الحالة" in fields_map:
-        m_field = re.search(r"<@!?(\d+)>", fields_map["مستلم الحالة"])
-        if m_field:
-            reporter_id = int(m_field.group(1))
+
+    if reporter_id is None:
+        m_desc = re.search(r"(?:مسؤول|مستلم) الحالة:\s*<@!?(\d+)>", desc)
+        if m_desc:
+            reporter_id = int(m_desc.group(1))
+        elif "مستلم الحالة" in fields_map:
+            m_field = re.search(r"<@!?(\d+)>", fields_map["مستلم الحالة"])
+            if m_field:
+                reporter_id = int(m_field.group(1))
 
     if reporter_id is None:
         return None
 
-    suspect_raw = fields_map.get("اسم المتهم", "-")
-    suspect_clean = suspect_raw.replace("**", "").strip()
+    m_suspect = re.search(r"اسم المتهم:\s*\*\*([^*]+)\*\*", desc)
+    if m_suspect:
+        suspect_clean = m_suspect.group(1).strip()
+    else:
+        suspect_clean = fields_map.get("اسم المتهم", "-").replace("**", "").strip()
+
+    m_charges = re.search(r"التهم الموجهة:\s*`([^`]+)`", desc)
+    charges_val = m_charges.group(1).strip() if m_charges else fields_map.get("التهم الموجهة", "-")
+
+    m_action = re.search(r"الإجراء النهائي:\s*`([^`]+)`", desc)
+    action_val = m_action.group(1).strip() if m_action else fields_map.get("الإجراء النهائي", "-")
+
+    has_img = bool(emb.image and emb.image.url) or any(
+        not (a.filename or "").startswith(("report_thumb", "report_footer", "thumb_fib", "banner_fib", "footer_fib"))
+        for a in msg.attachments
+    )
 
     return {
         "report_id": report_id,
         "reporter_id": reporter_id,
         "suspect_name": suspect_clean,
-        "charges": fields_map.get("التهم الموجهة", "-"),
-        "final_action": fields_map.get("الإجراء النهائي", "-"),
-        "has_image": bool(emb.image and emb.image.url),
+        "charges": charges_val,
+        "final_action": action_val,
+        "has_image": has_img,
         "created_at": msg.created_at,
         "jump_url": msg.jump_url,
     }
@@ -1102,6 +1133,8 @@ async def publish_case_report_embed(
     reporter: discord.abc.User,
     draft: dict,
     image_url: str = None,
+    image_bytes: bytes = None,
+    image_filename: str = "suspect.png",
 ):
     report_channel = await _get_reports_channel(guild)
     if not report_channel:
@@ -1111,18 +1144,25 @@ async def publish_case_report_embed(
     time_part = datetime.now(timezone.utc).strftime("%H%M%S")
     report_id = f"FIB-{date_part}-{time_part}"
 
-    embed, files = _build_case_report_embed(reporter, draft, report_id, image_url=image_url)
+    embed, files = _build_case_report_embed(
+        reporter,
+        draft,
+        report_id,
+        image_url=image_url,
+        image_bytes=image_bytes,
+        image_filename=image_filename,
+    )
 
     try:
         if files:
             sent_msg = await report_channel.send(
-                content=f"لـ الحالة : {reporter.mention}",
+                content=f"• الحالة لـ: {reporter.mention}",
                 embed=embed,
                 files=files,
             )
         else:
             sent_msg = await report_channel.send(
-                content=f"لـ الحالة : {reporter.mention}",
+                content=f"• الحالة لـ: {reporter.mention}",
                 embed=embed,
             )
         await sent_msg.add_reaction("✅")
@@ -1188,7 +1228,7 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
 
         skip_view = ReportSkipImageView(self.draft_key, interaction.user.id)
         await interaction.response.send_message(
-            "أرسل **صورة المتهم** الآن في هذه القناة خلال دقيقتين لإرفاقها وحذفها تلقائياً، أو اضغط الزر للإرسال بدون صورة:",
+            "أرسل **صورة المتهم** الآن في هذا الروم خلال دقيقتين لإرفاقها أو اضغط الزر للإرسال بدون صورة:",
             view=skip_view,
             ephemeral=True,
         )
@@ -1205,20 +1245,27 @@ class CaseReportDetailsModal(discord.ui.Modal, title="بيانات التقري�
             if skip_view.completed:
                 return
             skip_view.completed = True
-            attachment_url = img_msg.attachments[0].url
-            try:
-                await img_msg.delete()
-            except Exception:
-                pass
+            attachment = img_msg.attachments[0]
+            attachment_url = attachment.url
+            attachment_bytes = await attachment.read()
+            attachment_filename = attachment.filename or "suspect.png"
             ok, info = await publish_case_report_embed(
                 interaction.guild,
                 interaction.user,
                 draft,
                 image_url=attachment_url,
+                image_bytes=attachment_bytes,
+                image_filename=attachment_filename,
             )
             PENDING_CASE_REPORTS.pop(self.draft_key, None)
             msg = f"تم إرفاق الصورة ونشر التقرير: {info}" if ok else f"حدث خطأ: {info}"
             await interaction.edit_original_response(content=msg, view=None)
+            if ok:
+                await asyncio.sleep(5)
+                try:
+                    await img_msg.delete()
+                except Exception:
+                    pass
         except asyncio.TimeoutError:
             if not skip_view.completed:
                 skip_view.completed = True

@@ -1014,6 +1014,7 @@ def _build_case_report_embeds(
 
     main_embed = discord.Embed(
         title=report_title,
+        url=gallery_url,
         description="\n".join(lines),
         color=NAVY_COLOR,
         timestamp=datetime.now(timezone.utc),

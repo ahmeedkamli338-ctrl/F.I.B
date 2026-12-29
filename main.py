@@ -1101,7 +1101,7 @@ def _extract_report_from_message(msg: discord.Message):
     fields_map = {f.name: f.value for f in emb.fields}
 
     if reporter_id is None:
-        m_desc = re.search(r"(?:مسؤول|مستلم) الحالة :\s*<@!?(\d+)>", desc)
+        m_desc = re.search(r"مسؤول الحالة:\s*<@!?(\d+)>", desc)
         if m_desc:
             reporter_id = int(m_desc.group(1))
         elif "مسؤول الحالة" in fields_map:
@@ -1186,13 +1186,13 @@ async def publish_case_report_embed(
     try:
         if files:
             sent_msg = await report_channel.send(
-                content=f"• الحالة لـ: {reporter.mention}",
+                content=f"• مسؤول الحالة: {reporter.mention}",
                 embeds=embeds,
                 files=files,
             )
         else:
             sent_msg = await report_channel.send(
-                content=f"•  الحالة لـ: {reporter.mention}",
+                content=f"• مسؤول الحالة: {reporter.mention}",
                 embeds=embeds,
             )
         await sent_msg.add_reaction("✅")
@@ -1428,6 +1428,8 @@ async def report_panel_slash(interaction: discord.Interaction):
         await interaction.response.send_message("عذرا لا تمتلك الصلاحية لاستخدام هذا الأمر", ephemeral=True)
         return
 
+    await interaction.response.defer()
+
     embed = discord.Embed(
         title="**Federal Investigation Bureau | نظام التقارير**",
         description=(
@@ -1444,9 +1446,9 @@ async def report_panel_slash(interaction: discord.Interaction):
         banner_url=REPORTS_BANNER_URL,
     )
     if files:
-        await interaction.response.send_message(embed=embed, files=files, view=ReportPanelView())
+        await interaction.followup.send(embed=embed, files=files, view=ReportPanelView())
     else:
-        await interaction.response.send_message(embed=embed, view=ReportPanelView())
+        await interaction.followup.send(embed=embed, view=ReportPanelView())
 
 
 @bot.tree.command(name="my-reports", description="عرض التقارير التي قمت بإدخالها مسبقاً")
@@ -1588,6 +1590,8 @@ async def hr_panel_slash(interaction: discord.Interaction):
         await interaction.response.send_message("عذرا لا تمتلك الصلاحية لاستخدام هذا الأمر", ephemeral=True)
         return
 
+    await interaction.response.defer()
+
     embed = discord.Embed(
         title="**Federal Investigation Bureau | HR System**",
         description=(
@@ -1608,9 +1612,9 @@ async def hr_panel_slash(interaction: discord.Interaction):
         banner_url=HR_PANEL_BANNER_URL,
     )
     if files:
-        await interaction.response.send_message(embed=embed, files=files, view=HRPanelView())
+        await interaction.followup.send(embed=embed, files=files, view=HRPanelView())
     else:
-        await interaction.response.send_message(embed=embed, view=HRPanelView())
+        await interaction.followup.send(embed=embed, view=HRPanelView())
 
 
 @bot.tree.command(name="promote", description="ترقية ونقل عميل إلى رتبة جديدة وتحديث بياناته واسمه")
@@ -1893,14 +1897,27 @@ async def main():
     backoff = 60
     while True:
         try:
-            async with bot:
-                await bot.start(token)
+            await bot.start(token)
             break
         except discord.HTTPException as e:
+            try:
+                await bot.close()
+            except Exception:
+                pass
             if e.status == 429:
                 print(f"Rate limited (429). Sleeping {backoff}s...")
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 1800)
+            else:
+                raise
+        except RuntimeError as e:
+            if "Session is closed" in str(e):
+                try:
+                    await bot.http.close()
+                except Exception:
+                    pass
+                print(f"HTTP session reset. Sleeping {backoff}s...")
+                await asyncio.sleep(backoff)
             else:
                 raise
 

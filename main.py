@@ -37,9 +37,11 @@ CREDENTIALS_FILE = "credentials.json"
 HR_PANEL_THUMB_FILE = "fbi THUMB_Image_9607ccc9c18cb728.png"
 HR_PANEL_FOOTER_ICON_FILE = "fbi THUMB_Image_9607ccc9c18cb728.png"
 HR_PANEL_BANNER_FILE = "fib bnr_Image_304bf9e8ef89f356.jpeg"
+REPORTS_BANNER_FILE = "93AD7C70-3426-4975-B57D-41C5E7F0B16A.jpg"
 HR_PANEL_THUMB_URL = ""
 HR_PANEL_FOOTER_ICON_URL = ""
 HR_PANEL_BANNER_URL = ""
+REPORTS_BANNER_URL = ""
 
 NAVY_COLOR = discord.Color.from_rgb(15, 45, 95)
 
@@ -106,14 +108,25 @@ def find_panel_footer_icon_path():
     )
 
 
-def find_panel_banner_path():
+def find_panel_banner_path(banner_file: str = None):
+    target = banner_file or HR_PANEL_BANNER_FILE
+    if target == REPORTS_BANNER_FILE:
+        return resolve_local_file(
+            REPORTS_BANNER_FILE,
+            ["reports_bnr.jpg", "reports_bnr.jpeg", "reports_bnr.png", "fib_reports_bnr.jpg"],
+        )
     return resolve_local_file(
-        HR_PANEL_BANNER_FILE,
+        target,
         ["fib_bnr.jpeg", "fib_bnr.jpg", "bnr_fib.jpg", "bnr_fib.png", "bnr fib.jpg", "bnr fib.png"],
     )
 
 
-def apply_fib_panel_branding(embed: discord.Embed, footer_text: str) -> list:
+def apply_fib_panel_branding(
+    embed: discord.Embed,
+    footer_text: str,
+    banner_file: str = None,
+    banner_url: str = None,
+) -> list:
     files = []
 
     thumb_path = find_panel_thumb_path()
@@ -128,17 +141,17 @@ def apply_fib_panel_branding(embed: discord.Embed, footer_text: str) -> list:
     if thumb_url:
         embed.set_thumbnail(url=thumb_url)
 
-    banner_path = find_panel_banner_path()
+    banner_path = find_panel_banner_path(banner_file)
     if banner_path:
         b_ext = os.path.splitext(banner_path)[1].lower() or ".jpeg"
         banner_name = f"banner_fib{b_ext}"
         files.append(discord.File(banner_path, filename=banner_name))
-        banner_url = f"attachment://{banner_name}"
+        resolved_banner_url = f"attachment://{banner_name}"
     else:
-        banner_url = HR_PANEL_BANNER_URL
+        resolved_banner_url = banner_url if banner_url is not None else HR_PANEL_BANNER_URL
 
-    if banner_url:
-        embed.set_image(url=banner_url)
+    if resolved_banner_url:
+        embed.set_image(url=resolved_banner_url)
 
     footer_icon_path = find_panel_footer_icon_path()
     if footer_icon_path:
@@ -1088,11 +1101,11 @@ def _extract_report_from_message(msg: discord.Message):
     fields_map = {f.name: f.value for f in emb.fields}
 
     if reporter_id is None:
-        m_desc = re.search(r"(?:مسؤول|مستلم) الحالة:\s*<@!?(\d+)>", desc)
+        m_desc = re.search(r"(?:مسؤول|مستلم) الحالة :\s*<@!?(\d+)>", desc)
         if m_desc:
             reporter_id = int(m_desc.group(1))
         elif "مسؤول الحالة" in fields_map:
-            m_field = re.search(r"<@!?(\d+)>", fields_map["مستلم الحالة"])
+            m_field = re.search(r"<@!?(\d+)>", fields_map["مسؤول الحالة"])
             if m_field:
                 reporter_id = int(m_field.group(1))
 
@@ -1424,7 +1437,12 @@ async def report_panel_slash(interaction: discord.Interaction):
         color=NAVY_COLOR,
     )
 
-    files = apply_fib_panel_branding(embed, "Federal Investigation Bureau Case Reports System")
+    files = apply_fib_panel_branding(
+        embed,
+        "Federal Investigation Bureau Case Reports System",
+        banner_file=REPORTS_BANNER_FILE,
+        banner_url=REPORTS_BANNER_URL,
+    )
     if files:
         await interaction.response.send_message(embed=embed, files=files, view=ReportPanelView())
     else:
@@ -1583,7 +1601,12 @@ async def hr_panel_slash(interaction: discord.Interaction):
         color=NAVY_COLOR,
     )
 
-    files = apply_fib_panel_branding(embed, "Federal Investigation Bureau HR System")
+    files = apply_fib_panel_branding(
+        embed,
+        "Federal Investigation Bureau HR System",
+        banner_file=HR_PANEL_BANNER_FILE,
+        banner_url=HR_PANEL_BANNER_URL,
+    )
     if files:
         await interaction.response.send_message(embed=embed, files=files, view=HRPanelView())
     else:
@@ -1866,8 +1889,20 @@ async def main():
     if not token:
         raise RuntimeError("متغير البيئة DISCORD_TOKEN غير موجود! أضفه في إعدادات Render.")
     await start_web_server()
-    async with bot:
-        await bot.start(token)
+
+    backoff = 60
+    while True:
+        try:
+            async with bot:
+                await bot.start(token)
+            break
+        except discord.HTTPException as e:
+            if e.status == 429:
+                print(f"Rate limited (429). Sleeping {backoff}s...")
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, 1800)
+            else:
+                raise
 
 
 if __name__ == "__main__":
